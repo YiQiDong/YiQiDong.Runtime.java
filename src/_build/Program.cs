@@ -19,6 +19,9 @@ if (!Directory.Exists("bin"))
 var Id = "java";
 var Version = "jdk-21.0.9+10";
 
+
+var javaMainVersion = Version.Replace("jdk-", string.Empty).Split('.')[0];
+
 var extractionOptions = new SharpCompress.Common.ExtractionOptions()
 {
     ExtractFullPath = true,
@@ -29,8 +32,6 @@ var extractionOptions = new SharpCompress.Common.ExtractionOptions()
 ReleaseAsset getJavaRuntimeAsset(HttpClient client, string javaVersion, string arch, out string jreVersion)
 {
     var workspaceName = "adoptium";
-
-    var javaMainVersion = javaVersion.Replace("jdk-", string.Empty).Split('.')[0];
     var repositoryName = $"temurin{javaMainVersion}-binaries";
 
     var github = new GitHubClient(new ProductHeaderValue(repositoryName));
@@ -77,6 +78,9 @@ var archDict = new Dictionary<string, string>()
     ["osx-x64"] = "x64_mac",
     ["osx-arm64"] = "aarch64_mac",
 };
+//大于17的版本就没有win-x86的文件了
+if (int.Parse(javaMainVersion) > 17)
+    archDict.Remove("win-x86");
 Console.WriteLine("请选择打包架构(一个都不勾选代表全选)：");
 var selectArchs = QbSelect.MultiSelect(archDict.ToArray(), selectedForegroundColor: ConsoleColor.Green);
 if (selectArchs == null || selectArchs.Length == 0)
