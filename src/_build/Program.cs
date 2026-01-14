@@ -17,7 +17,7 @@ if (!Directory.Exists("bin"))
     Directory.CreateDirectory("bin");
 
 var Id = "java";
-var Version = "jdk-11.0.29+7";
+var Version = "jdk-21.0.9+10";
 
 var extractionOptions = new SharpCompress.Common.ExtractionOptions()
 {
