@@ -1,7 +1,6 @@
 ﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Octokit;
 using Quick.Build;
 using SharpCompress.Archives;
@@ -18,7 +17,7 @@ if (!Directory.Exists("bin"))
     Directory.CreateDirectory("bin");
 
 var Id = "java";
-var Version = "x";
+var Version = "jdk-11.0.29+7";
 
 var extractionOptions = new SharpCompress.Common.ExtractionOptions()
 {
@@ -30,36 +29,28 @@ var extractionOptions = new SharpCompress.Common.ExtractionOptions()
 ReleaseAsset getJavaRuntimeAsset(HttpClient client, string javaVersion, string arch, out string jreVersion)
 {
     var workspaceName = "adoptium";
-    var repositoryName = $"temurin{javaVersion}-binaries";
+
+    var javaMainVersion = javaVersion.Replace("jdk-", string.Empty).Split('.')[0];
+    var repositoryName = $"temurin{javaMainVersion}-binaries";
 
     var github = new GitHubClient(new ProductHeaderValue(repositoryName));
-    var releaseResult = github.Repository.Release.GetLatest(workspaceName, repositoryName).Result;
+    var releaseResult = github.Repository.Release.Get(workspaceName, repositoryName, Version).Result;
 
-    if (int.Parse(javaVersion) > 9)
+    //jdk-11.0.21+9
+    //jdk-11.0.20.1+1
+    //jdk-11.0.18+10
+    jreVersion = releaseResult.Name.Replace("jdk-", string.Empty);
+    switch (jreVersion.Count(t => t == '.'))
     {
-        //jdk-11.0.21+9
-        //jdk-11.0.20.1+1
-        //jdk-11.0.18+10
-        jreVersion = releaseResult.Name.Replace("jdk-", string.Empty);
-        switch (jreVersion.Count(t => t == '.'))
-        {
-            case 1:
-            case 2:
-                jreVersion = jreVersion.Replace("+", ".");
-                break;
-            case 3:
-            default:
-                jreVersion = jreVersion.Replace("+", string.Empty);
-                break;
+        case 1:
+        case 2:
+            jreVersion = jreVersion.Replace("+", ".");
+            break;
+        case 3:
+        default:
+            jreVersion = jreVersion.Replace("+", string.Empty);
+            break;
 
-        }
-    }
-    else
-    {
-        //jdk8u392-b08
-        var vRegex = new Regex("u(?<v>.*)?-");
-        var v = vRegex.Match(releaseResult.Name).Groups["v"].Value;
-        jreVersion = $"{javaVersion}.0.{v}";
     }
 
     var fileExt = "tar.gz";
@@ -76,11 +67,10 @@ var displayDownloadProgress = new Action<QbNet.TransferProgress>(t =>
 });
 
 HttpClient client = new HttpClient();
-Console.WriteLine("正在获取Java版本列表...");
 var javaVersion = Version;
 var archDict = new Dictionary<string, string>()
 {
-    ["win-x86"] = "x86_windows",
+    ["win-x86"] = "x86-32_windows",
     ["win-x64"] = "x64_windows",
     ["linux-x64"] = "x64_linux",
     ["linux-arm64"] = "aarch64_linux",
@@ -91,6 +81,16 @@ Console.WriteLine("请选择打包架构(一个都不勾选代表全选)：");
 var selectArchs = QbSelect.MultiSelect(archDict.ToArray(), selectedForegroundColor: ConsoleColor.Green);
 if (selectArchs == null || selectArchs.Length == 0)
     selectArchs = archDict.Keys.ToArray();
+
+Dictionary<string, string> githubMirrorDict = new Dictionary<string, string>()
+{
+    [""] = "直接连接",
+    ["https://gh-proxy.com/"] = "gh-proxy.com",
+    ["https://gh.llkk.cc/"] = "gh.llkk.cc"
+};
+
+Console.WriteLine($"请选择Github镜像站：");
+var githubMirror = QbSelect.ArrowSelect(githubMirrorDict.ToDictionary(t => t.Key, t => t.Value).ToArray(), selectedForegroundColor: ConsoleColor.Green);
 
 foreach (var arch in selectArchs)
 {
@@ -105,8 +105,9 @@ foreach (var arch in selectArchs)
     {
         if (!File.Exists(tmpFileName))
         {
-            Console.WriteLine($"正在从[{releaseAsset.BrowserDownloadUrl}]下载...");
-            QbNet.DownloadFile(releaseAsset.BrowserDownloadUrl, tmpFileName, CancellationToken.None, displayDownloadProgress).Wait();
+            var url = githubMirror + releaseAsset.BrowserDownloadUrl;
+            Console.WriteLine($"正在从[{url}]下载...");
+            QbNet.DownloadFile(url, tmpFileName, CancellationToken.None, displayDownloadProgress).Wait();
         }
         Console.WriteLine($"文件[{tmpFileName}]下载完成，正在解压...");
         switch (fileExt)
@@ -119,8 +120,18 @@ foreach (var arch in selectArchs)
                 }
             case ".gz":
                 {
-                    using (var archive = SharpCompress.Archives.Tar.TarArchive.Open(tmpFileName))
+                    var tarFile = Path.GetFileNameWithoutExtension(tmpFileName);
+                    if (File.Exists(tarFile))
+                        File.Delete(tarFile);
+                    using (var archive = SharpCompress.Archives.GZip.GZipArchive.Open(tmpFileName))
+                    using (var gzStream = archive.Entries.First().OpenEntryStream())
+                    using (var tarFs = File.OpenWrite(tarFile))
+                        gzStream.CopyTo(tarFs);
+
+                    using (var archive = SharpCompress.Archives.Tar.TarArchive.Open(tarFile))
                         archive.WriteToDirectory(tmpFolder,extractionOptions);
+
+                    File.Delete(tarFile);
                     break;
                 }
         }
